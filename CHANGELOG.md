@@ -1,6 +1,6 @@
 # Release Notes for Cache Igniter
 
-## 2.2.0 - Unreleased
+## 2.2.0 - 2026-11-30
 
 > [!NOTE]
 > All pending Cache Igniter queue jobs must complete before updating.
