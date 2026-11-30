@@ -59,6 +59,11 @@ class CacheIgniter extends Plugin
     /**
      * @inheritdoc
      */
+    public bool $hasReadOnlyCpSettings = true;
+
+    /**
+     * @inheritdoc
+     */
     public string $schemaVersion = '2.2.0';
 
     /**

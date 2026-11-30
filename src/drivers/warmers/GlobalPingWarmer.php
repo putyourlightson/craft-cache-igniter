@@ -112,8 +112,22 @@ class GlobalPingWarmer extends BaseWarmer
      */
     public function getSettingsHtml(): ?string
     {
+        return $this->settingsHtml(false);
+    }
+
+    /**
+     * @inheritdoc
+     */
+    public function getReadOnlySettingsHtml(): ?string
+    {
+        return $this->settingsHtml(true);
+    }
+
+    private function settingsHtml(bool $readOnly): string
+    {
         return Craft::$app->getView()->renderTemplate('cache-igniter/_drivers/warmers/globalping/settings', [
             'warmer' => $this,
+            'readOnly' => $readOnly,
         ]);
     }
 

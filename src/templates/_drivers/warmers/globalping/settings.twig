@@ -15,7 +15,9 @@
         <code>Australia</code>.
     </p>
 {% endset %}
-{{ hiddenInput('locations', '') }}
+{% if not readOnly %}
+    {{ hiddenInput('locations', '') }}
+{% endif %}
 {{ forms.editableTableField({
     label: 'Locations'|t('cache-igniter'),
     instructions: instructions('The geographic locations to warm the cache from.', info),
@@ -32,9 +34,11 @@
     allowDelete: true,
     allowReorder: true,
     addRowLabel: 'Add a location'|t('cache-igniter'),
+    disabled: readOnly,
 }) }}
 
 {{ forms.autosuggestField({
+    disabled: readOnly,
     label: "API Access Token"|t('cache-igniter'),
     instructions: "An API access token for your Globalping account (tokens can be created [here]({url}))."|t('cache-igniter', {url: 'https://dash.globalping.io/tokens'}),
     suggestEnvVars: true,
@@ -42,42 +46,44 @@
     value: warmer.settings.apiAccessToken,
 }) }}
 
-{% set content %}
-    <p id="rate-limit-result"></p>
-    <button id="fetch-api-rate-limit" class="btn">
-        {{ 'Fetch API Rate Limit'|t('cache-igniter') }}
-    </button>
-    <span class="spinner small hidden"></span>
-{% endset %}
-{{ forms.field({
-    label: 'API Rate Limit'|t('cache-igniter'),
-    instructions: 'Click the button to fetch the current rate limit as determined by the GlobalPing API.'|t('cache-igniter'),
-}, content) }}
+{% if not readOnly %}
+    {% set content %}
+        <p id="rate-limit-result"></p>
+        <button id="fetch-api-rate-limit" class="btn">
+            {{ 'Fetch API Rate Limit'|t('cache-igniter') }}
+        </button>
+        <span class="spinner small hidden"></span>
+    {% endset %}
+    {{ forms.field({
+        label: 'API Rate Limit'|t('cache-igniter'),
+        instructions: 'Click the button to fetch the current rate limit as determined by the GlobalPing API.'|t('cache-igniter'),
+    }, content) }}
 
-{# Inline the JS so each driver can each easily include its own JS code. #}
-{% js %}
-const fetchButton = $('#{{ 'fetch-api-rate-limit'|namespaceInputId }}');
-const rateLimitResult = $('#{{ 'rate-limit-result'|namespaceInputId }}');
-fetchButton.on('click', function(event) {
-    event.preventDefault();
+    {# Inline the JS so each driver can each easily include its own JS code. #}
+    {% js %}
+    const fetchButton = $('#{{ 'fetch-api-rate-limit'|namespaceInputId }}');
+    const rateLimitResult = $('#{{ 'rate-limit-result'|namespaceInputId }}');
+    fetchButton.on('click', function(event) {
+        event.preventDefault();
 
-    if (fetchButton.hasClass('disabled')) {
-        return;
-    }
+        if (fetchButton.hasClass('disabled')) {
+            return;
+        }
 
-    fetchButton.addClass('disabled');
-    fetchButton.next('.spinner').removeClass('hidden');
+        fetchButton.addClass('disabled');
+        fetchButton.next('.spinner').removeClass('hidden');
 
-    Craft.sendActionRequest('GET', 'cache-igniter/warmer/get-rate-limit-description')
-        .then((response) => {
-            rateLimitResult.text(response.data.message).removeClass('error');
-        })
-        .catch((response) => {
-            rateLimitResult.text(response.response.data.message).addClass('error');
-        })
-        .finally(() => {
-            fetchButton.removeClass('disabled');
-            fetchButton.next('.spinner').addClass('hidden');
-        });
-});
-{% endjs %}
+        Craft.sendActionRequest('GET', 'cache-igniter/warmer/get-rate-limit-description')
+            .then((response) => {
+                rateLimitResult.text(response.data.message).removeClass('error');
+            })
+            .catch((response) => {
+                rateLimitResult.text(response.response.data.message).addClass('error');
+            })
+            .finally(() => {
+                fetchButton.removeClass('disabled');
+                fetchButton.next('.spinner').addClass('hidden');
+            });
+    });
+    {% endjs %}
+{% endif %}

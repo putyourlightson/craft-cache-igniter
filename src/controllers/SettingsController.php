@@ -15,11 +15,11 @@ use yii\web\Response;
 class SettingsController extends Controller
 {
     /**
-     * @inerhitdoc
+     * @inheritdoc
      */
     public function beforeAction($action): bool
     {
-        $this->requireAdmin();
+        $this->requireAdmin($action->id !== 'edit');
 
         return parent::beforeAction($action);
     }
@@ -49,10 +49,12 @@ class SettingsController extends Controller
         // Validate the driver so that any errors will be displayed
         $warmer->validate();
 
-        $warmerDrivers = WarmerHelper::getAllWarmerDrivers();
+        $readOnly = !Craft::$app->getConfig()->getGeneral()->allowAdminChanges;
+        $warmerDrivers = $readOnly ? [$warmer] : WarmerHelper::getAllWarmerDrivers();
 
         return $this->renderTemplate('cache-igniter/_settings', [
             'settings' => $settings,
+            'readOnly' => $readOnly,
             'config' => Craft::$app->getConfig()->getConfigFromFile('cache-igniter'),
             'siteOptions' => $siteOptions,
             'warmer' => $warmer,

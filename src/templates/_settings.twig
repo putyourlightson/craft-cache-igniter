@@ -17,25 +17,32 @@
     'warm-utility': { label: 'Warm Utility'|t('cache-igniter'), url: '#warm-utility' },
     'blitz-refresh': { label: 'Blitz Refresh'|t('cache-igniter'), url: '#blitz-refresh'},
 } %}
-{% set fullPageForm = true %}
+{% set fullPageForm = not readOnly %}
+{% if readOnly %}
+    {% set contentNotice = readOnlyNotice() %}
+{% endif %}
 {% set docs = 'https://putyourlightson.com/plugins/cache-igniter#' %}
 
 
 {% block actionButton %}
 
-    {{ tag('input', {
-        type: 'submit',
-        value: 'Save'|t('app'),
-        class: 'btn submit',
-    }) }}
+    {% if not readOnly %}
+        {{ tag('input', {
+            type: 'submit',
+            value: 'Save'|t('app'),
+            class: 'btn submit',
+        }) }}
+    {% endif %}
 
 {% endblock %}
 
 
 {% block content %}
 
-    {{ actionInput('cache-igniter/settings/save') }}
-    {{ hiddenInput('pluginHandle', 'cache-igniter') }}
+    {% if not readOnly %}
+        {{ actionInput('cache-igniter/settings/save') }}
+        {{ hiddenInput('pluginHandle', 'cache-igniter') }}
+    {% endif %}
 
     <div id="warmer">
         {% set info %}
@@ -43,6 +50,7 @@
             <a href="{{ docs ~ 'warmers' }}" class="go" target="_blank">Learn more</a>
         {% endset %}
         {{ forms.selectField({
+            disabled: readOnly,
             label: 'Warmer'|t('cache-igniter'),
             instructions: instructions('The warmer to use for cache warming.', info),
             name: 'settings[warmerType]',
@@ -57,7 +65,11 @@
             {% set isCurrent = (className(warmer) == className(warmerDriver)) %}
             <div id="{{ className(warmerDriver)|id }}" {{ not isCurrent ? 'class="hidden"' }}>
                 {% namespace 'warmerSettings[' ~ className(warmerDriver) ~ ']' %}
-                    {{ (isCurrent ? warmer : warmerDriver).settingsHtml|raw }}
+                    {% if readOnly %}
+                        {{ warmer.getReadOnlySettingsHtml()|raw }}
+                    {% else %}
+                        {{ (isCurrent ? warmer : warmerDriver).settingsHtml|raw }}
+                    {% endif %}
                 {% endnamespace %}
             </div>
         {% endfor %}
@@ -83,6 +95,7 @@
             allowAdd: true,
             allowDelete: true,
             allowReorder: true,
+            disabled: readOnly,
         }) }}
     </div>
 
@@ -103,6 +116,7 @@
             {{ 'Delaying the warming of pages can help reduce the chances of lots of warm requests in short periods of time as content is being edited.'|t('cache-igniter') }}
         {% endset %}
         {{ forms.textField({
+            disabled: readOnly,
             label: 'Refresh Delay'|t('cache-igniter'),
             instructions: instructions('The number of seconds to wait before warming refreshed pages.', info),
             name: 'settings[refreshDelay]',
@@ -154,6 +168,7 @@
             allowAdd: true,
             allowDelete: true,
             allowReorder: true,
+            disabled: readOnly,
         }) }}
 
         {% set info %}
@@ -171,6 +186,7 @@
             allowAdd: true,
             allowDelete: true,
             allowReorder: true,
+            disabled: readOnly,
         }) }}
     </div>
 
