@@ -38,17 +38,24 @@ abstract class BaseWarmer extends SavableComponent implements WarmerInterface
 
         $count = 0;
         $total = count($urls);
+        $failedUrls = [];
 
         $this->updateProgress($setProgressHandler, $count, $total);
 
         foreach ($urls as $url) {
-            $this->warmUrl($url);
+            if (!$this->warmUrl($url)) {
+                $failedUrls[] = $url;
+            }
             $count++;
             $this->updateProgress($setProgressHandler, $count, $total);
         }
 
         if ($this->hasEventHandlers(self::EVENT_AFTER_WARM_URLS)) {
             $this->trigger(self::EVENT_AFTER_WARM_URLS, $event);
+        }
+
+        if ($failedUrls !== []) {
+            throw new WarmUrlsException($failedUrls);
         }
     }
 

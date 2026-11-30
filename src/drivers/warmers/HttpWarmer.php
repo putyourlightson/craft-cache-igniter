@@ -61,6 +61,7 @@ class HttpWarmer extends BaseWarmer
 
         $count = 0;
         $total = count($urls);
+        $failedUrls = [];
 
         $this->updateProgress($setProgressHandler, $count, $total);
 
@@ -72,18 +73,26 @@ class HttpWarmer extends BaseWarmer
         foreach ($concurrentIterator as $url) {
             $count++;
 
-            if (UrlHelper::isAbsoluteUrl($url) !== false) {
-                try {
-                    $request = $this->createRequest($url);
-                    $client->request($request);
-
-                    if (is_callable($setProgressHandler)) {
-                        $this->updateProgress($setProgressHandler, $count, $total);
-                    }
-                } catch (HttpException $exception) {
-                    CacheIgniter::$plugin->log($exception->getMessage() . ' [' . $url . ']', [], Logger::LEVEL_ERROR);
-                }
+            if (!UrlHelper::isAbsoluteUrl($url)) {
+                $failedUrls[] = $url;
+                continue;
             }
+
+            try {
+                $response = $client->request($this->createRequest($url));
+                if ($response->getStatus() >= 400) {
+                    throw new HttpException('HTTP ' . $response->getStatus());
+                }
+            } catch (HttpException $exception) {
+                $failedUrls[] = $url;
+                CacheIgniter::$plugin->log($exception->getMessage() . ' [' . $url . ']', [], Logger::LEVEL_ERROR);
+            }
+
+            $this->updateProgress($setProgressHandler, $count, $total);
+        }
+
+        if ($failedUrls !== []) {
+            throw new WarmUrlsException($failedUrls);
         }
     }
 

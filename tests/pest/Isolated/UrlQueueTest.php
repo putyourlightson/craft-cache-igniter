@@ -2,8 +2,13 @@
 
 use craft\helpers\Db;
 use craft\queue\Queue;
+use GuzzleHttp\Client;
+use GuzzleHttp\Handler\MockHandler;
+use GuzzleHttp\HandlerStack;
+use GuzzleHttp\Psr7\Response;
 use putyourlightson\cacheigniter\CacheIgniter;
 use putyourlightson\cacheigniter\drivers\warmers\BaseWarmer;
+use putyourlightson\cacheigniter\drivers\warmers\GlobalPingWarmer;
 use putyourlightson\cacheigniter\jobs\WarmJob;
 use putyourlightson\cacheigniter\records\UrlRecord;
 
@@ -109,6 +114,28 @@ test('An exception leaves the batch pending for retry', function() {
     $this->warmer->fail = false;
     expect(CacheIgniter::$plugin->warm->warmPendingUrls())->toBe(3)
         ->and(UrlRecord::find()->count())->toEqual(0);
+});
+
+test('A partially successful warm job retries only the failed URL', function() {
+    [$firstUrl, $secondUrl] = $this->urls;
+    $accepted = new Response(202, ['X-RateLimit-Remaining' => '100']);
+    $responses = new MockHandler([$accepted, new Response(429), $accepted]);
+    $warmer = new GlobalPingWarmer();
+    $warmer->client = new Client(['handler' => HandlerStack::create($responses)]);
+    CacheIgniter::$plugin->set('warmer', $warmer);
+    CacheIgniter::$plugin->warm->warmUrls([$firstUrl, $secondUrl]);
+
+    $this->queue->executeJob();
+
+    expect(UrlRecord::find()->select('url')->column())->toBe([$secondUrl])
+        ->and($responses->count())->toBe(1);
+
+    $jobId = $this->queue->getJobInfo()[0]['id'];
+    $this->queue->retry($jobId);
+    ($this->drain)();
+
+    expect(UrlRecord::find()->count())->toEqual(0)
+        ->and($responses->count())->toBe(0);
 });
 
 test('Repeated requests promote priority without demoting existing work', function() {

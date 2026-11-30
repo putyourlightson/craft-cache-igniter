@@ -9,7 +9,7 @@ use Craft;
 use craft\helpers\App;
 use craft\helpers\UrlHelper;
 use GuzzleHttp\Client;
-use GuzzleHttp\Exception\RequestException;
+use GuzzleHttp\Exception\TransferException;
 use GuzzleHttp\Psr7\Response;
 use putyourlightson\cacheigniter\CacheIgniter;
 use yii\log\Logger;
@@ -40,7 +40,7 @@ class GlobalPingWarmer extends BaseWarmer
 
     public ?string $apiAccessToken = null;
 
-    private bool $rateLimitExceeded = false;
+    private int $rateLimitedUntil = 0;
 
     /**
      * @inheritdoc
@@ -64,7 +64,7 @@ class GlobalPingWarmer extends BaseWarmer
             return false;
         }
 
-        if ($this->rateLimitExceeded === true) {
+        if (time() < $this->rateLimitedUntil) {
             CacheIgniter::$plugin->log('Unable to warm URL `{url}`. GlobalPing API rate limit has been exceeded.', ['url' => $url], Logger::LEVEL_ERROR);
 
             return false;
@@ -77,8 +77,8 @@ class GlobalPingWarmer extends BaseWarmer
 
         $rateLimit = $this->getRateLimitFromResponse($response);
 
-        if ($rateLimit['remaining'] < count($this->locations)) {
-            $this->rateLimitExceeded = true;
+        if (isset($rateLimit['remaining']) && $rateLimit['remaining'] < count($this->locations)) {
+            $this->rateLimitedUntil = time() + (int)($rateLimit['reset'] ?? 0);
         }
 
         return true;
@@ -182,7 +182,7 @@ class GlobalPingWarmer extends BaseWarmer
         try {
             /** @var Response $response */
             $response = $client->post('', $this->getRequestBody($url, $locations));
-        } catch (RequestException $exception) {
+        } catch (TransferException $exception) {
             CacheIgniter::$plugin->log($exception->getMessage(), [], Logger::LEVEL_ERROR);
 
             return null;

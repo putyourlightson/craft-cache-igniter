@@ -8,6 +8,7 @@
 
 - Cache Igniter now requires Craft CMS 5.6.0 or later.
 - Cache Igniter settings can now be viewed when administrative changes are disabled.
+- Warming jobs now retry only the URLs that failed.
 - Improved deduplication of URLs waiting to be warmed.
 - Improved reliability when warming requests overlap or queue jobs fail.
 - Improved coordination between queued and console warming.

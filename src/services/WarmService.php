@@ -13,6 +13,7 @@ use craft\helpers\Db;
 use craft\helpers\Queue;
 use craft\helpers\StringHelper;
 use putyourlightson\cacheigniter\CacheIgniter;
+use putyourlightson\cacheigniter\drivers\warmers\WarmUrlsException;
 use putyourlightson\cacheigniter\jobs\WarmJob;
 use putyourlightson\cacheigniter\records\UrlRecord;
 use RuntimeException;
@@ -36,7 +37,13 @@ class WarmService extends Component
                 return 0;
             }
 
-            CacheIgniter::$plugin->warmer->warmUrlsWithProgress(array_column($rows, 'url'), $setProgressHandler);
+            $failure = null;
+            try {
+                CacheIgniter::$plugin->warmer->warmUrlsWithProgress(array_column($rows, 'url'), $setProgressHandler);
+            } catch (WarmUrlsException $failure) {
+                $failedUrls = array_fill_keys($failure->failedUrls, true);
+                $rows = array_filter($rows, fn(array $row) => !isset($failedUrls[$row['url']]));
+            }
 
             foreach (array_chunk($rows, 500) as $chunk) {
                 $this->withPendingTransaction(function() use ($chunk) {
@@ -47,6 +54,10 @@ class WarmService extends Component
                     }
                     UrlRecord::deleteAll($condition);
                 });
+            }
+
+            if ($failure !== null) {
+                throw $failure;
             }
 
             return count($rows);
