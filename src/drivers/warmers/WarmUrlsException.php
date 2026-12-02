@@ -17,8 +17,7 @@ class WarmUrlsException extends RuntimeException
         public readonly array $failedUrls,
         public readonly ?int $retryAt = null,
         public readonly array $deferredUrls = [],
-    )
-    {
+    ) {
         parent::__construct(sprintf('Warming failed for %d URL(s).', count($failedUrls)));
     }
 }
