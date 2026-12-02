@@ -39,10 +39,18 @@ abstract class BaseWarmer extends SavableComponent implements WarmerInterface
         $count = 0;
         $total = count($urls);
         $failedUrls = [];
+        $deferredUrls = [];
+        $retryAt = null;
 
         $this->updateProgress($setProgressHandler, $count, $total);
 
         foreach ($urls as $url) {
+            $retryAt = $this->getRetryAt();
+            if ($retryAt !== null) {
+                $deferredUrls = array_slice($urls, $count);
+                break;
+            }
+
             if (!$this->warmUrl($url)) {
                 $failedUrls[] = $url;
             }
@@ -54,8 +62,8 @@ abstract class BaseWarmer extends SavableComponent implements WarmerInterface
             $this->trigger(self::EVENT_AFTER_WARM_URLS, $event);
         }
 
-        if ($failedUrls !== []) {
-            throw new WarmUrlsException($failedUrls);
+        if ($failedUrls !== [] || $deferredUrls !== []) {
+            throw new WarmUrlsException([...$failedUrls, ...$deferredUrls], $retryAt ?? $this->getRetryAt(), $deferredUrls);
         }
     }
 
@@ -73,6 +81,11 @@ abstract class BaseWarmer extends SavableComponent implements WarmerInterface
     public function warmUrl(string $url): bool
     {
         return true;
+    }
+
+    protected function getRetryAt(): ?int
+    {
+        return null;
     }
 
     /**

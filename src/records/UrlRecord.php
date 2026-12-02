@@ -15,6 +15,7 @@ use DateTime;
  * @property DateTime|null $warmDate
  * @property int $priority
  * @property string $revision
+ * @property int $attempts
  */
 class UrlRecord extends ActiveRecord
 {

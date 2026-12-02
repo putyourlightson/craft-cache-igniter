@@ -18,50 +18,122 @@ use putyourlightson\cacheigniter\jobs\WarmJob;
 use putyourlightson\cacheigniter\records\UrlRecord;
 use RuntimeException;
 use yii\db\Expression;
+use yii\log\Logger;
+use yii\queue\Queue as BaseQueue;
 
 class WarmService extends Component
 {
     /**
-     * Keeps work pending until the driver returns, while allowing new requests to arrive during warming.
+     * @return int|null The number of URLs successfully warmed, or null if a queue worker encounters a busy lock.
      */
-    public function warmPendingUrls(?callable $setProgressHandler = null, ?int $limit = null): int
+    public function warmPendingUrls(?callable $setProgressHandler = null, ?int $limit = null, ?BaseQueue $queue = null): ?int
     {
-        return $this->withLock('warming', function() use ($setProgressHandler, $limit) {
+        return $this->warmPendingBatch($setProgressHandler, $limit, $queue)['warmed'] ?? null;
+    }
+
+    /**
+     * Keeps work pending until the driver returns, while allowing new requests to arrive during warming.
+     *
+     * @return array{warmed: int, deferred: int, exhausted: int}|null
+     */
+    public function warmPendingBatch(?callable $setProgressHandler = null, ?int $limit = null, ?BaseQueue $queue = null): ?array
+    {
+        return $this->withLock('warming', function() use ($setProgressHandler, $limit, $queue) {
             $rows = $this->getWarmableUrlQuery()
-                ->select(['id', 'url', 'revision'])
+                ->select(['id', 'url', 'revision', 'priority', 'attempts'])
                 ->orderBy(['priority' => SORT_ASC, 'id' => SORT_ASC])
                 ->limit($limit)
                 ->asArray()
                 ->all();
             if ($rows === []) {
-                return 0;
+                return ['warmed' => 0, 'deferred' => 0, 'exhausted' => 0];
             }
 
-            $failure = null;
             try {
                 CacheIgniter::$plugin->warmer->warmUrlsWithProgress(array_column($rows, 'url'), $setProgressHandler);
             } catch (WarmUrlsException $failure) {
                 $failedUrls = array_fill_keys($failure->failedUrls, true);
+                $failedRows = array_filter($rows, fn(array $row) => isset($failedUrls[$row['url']]));
                 $rows = array_filter($rows, fn(array $row) => !isset($failedUrls[$row['url']]));
+                [$deferred, $exhausted] = $this->completeBatch($rows, $failedRows, $failure, $queue ?? CacheIgniter::$plugin->queue);
+                return [
+                    'warmed' => count($rows),
+                    'deferred' => $deferred,
+                    'exhausted' => $exhausted,
+                ];
             }
 
-            foreach (array_chunk($rows, 500) as $chunk) {
-                $this->withPendingTransaction(function() use ($chunk) {
-                    $condition = ['or'];
-                    foreach ($chunk as $row) {
-                        // A later request must survive completion of the revision being warmed.
-                        $condition[] = ['id' => $row['id'], 'revision' => $row['revision']];
+            $this->withPendingTransaction(fn() => $this->deleteCompletedUrls($rows));
+
+            return ['warmed' => count($rows), 'deferred' => 0, 'exhausted' => 0];
+        }, skipIfBusy: $queue !== null);
+    }
+
+    private function deleteCompletedUrls(array $rows): void
+    {
+        foreach (array_chunk($rows, 500) as $chunk) {
+            $condition = ['or'];
+            foreach ($chunk as $row) {
+                // A later request must survive completion of the revision being warmed.
+                $condition[] = ['id' => $row['id'], 'revision' => $row['revision']];
+            }
+            UrlRecord::deleteAll($condition);
+        }
+    }
+
+    /** @return array{int, int} The numbers of deferred and exhausted URLs. */
+    private function completeBatch(array $completedRows, array $failedRows, WarmUrlsException $failure, BaseQueue $queue): array
+    {
+        [$deferred, $exhausted] = $this->withPendingTransaction(function() use ($completedRows, $failedRows, $failure, $queue) {
+            $this->deleteCompletedUrls($completedRows);
+            $db = Craft::$app->getDb();
+            $maxAttempts = CacheIgniter::$plugin->settings->maxRetryAttempts;
+            $now = time();
+            $retryAt = $failure->retryAt;
+            $unattemptedUrls = array_fill_keys($failure->deferredUrls, true);
+            $retryPriorities = [];
+            $deferred = 0;
+            $exhausted = [];
+            foreach ($failedRows as $row) {
+                $condition = ['id' => $row['id'], 'revision' => $row['revision']];
+                $attempted = !isset($unattemptedUrls[$row['url']]);
+                $attempts = (int)$row['attempts'] + (int)$attempted;
+                if ($attempted && $attempts >= $maxAttempts) {
+                    if (UrlRecord::deleteAll($condition) > 0) {
+                        $exhausted[] = $row['url'];
                     }
-                    UrlRecord::deleteAll($condition);
-                });
+                    continue;
+                }
+
+                $delay = $retryAt !== null && $retryAt > $now
+                    ? $retryAt - $now
+                    : 30 * (2 ** max(0, min($attempts - 1, 4)));
+                $updated = $db->createCommand()->update(UrlRecord::tableName(), [
+                    'attempts' => $attempts,
+                    'warmDate' => Db::prepareDateForDb($now + $delay),
+                ], $condition, [], false)->execute();
+                if ($updated > 0) {
+                    $deferred++;
+                    $priority = (int)$row['priority'];
+                    $retryPriorities[$delay] = min($retryPriorities[$delay] ?? $priority, $priority);
+                }
             }
 
-            if ($failure !== null) {
-                throw $failure;
+            // If scheduling fails, roll back the URL changes so Craft can retry the batch.
+            foreach ($retryPriorities as $delay => $priority) {
+                if (Queue::push(new WarmJob(), $priority, $delay, queue: $queue) === null) {
+                    throw new RuntimeException('Unable to schedule delayed Cache Igniter retries.');
+                }
             }
 
-            return count($rows);
+            return [$deferred, $exhausted];
         });
+
+        foreach ($exhausted as $url) {
+            CacheIgniter::$plugin->log('Stopped retrying URL `{url}` after reaching the attempt limit.', ['url' => $url], Logger::LEVEL_ERROR);
+        }
+
+        return [$deferred, count($exhausted)];
     }
 
     public function getWarmableUrlCount(): int
@@ -123,6 +195,7 @@ class WarmService extends Component
                         'warmDate' => $warmDate,
                         'priority' => new Expression('LEAST([[priority]], :priority)', [':priority' => $priority]),
                         'revision' => $revision,
+                        'attempts' => 0,
                     ], ['urlHash' => $existingHashes], [], false)->execute();
                 }
 
@@ -164,11 +237,14 @@ class WarmService extends Component
     /**
      * Queue workers and the pending-URL console command must not warm the same batch concurrently.
      */
-    private function withLock(string $name, callable $callback): mixed
+    private function withLock(string $name, callable $callback, bool $skipIfBusy = false): mixed
     {
         $mutex = Craft::$app->getMutex();
         $lock = 'cache-igniter-' . $name;
-        if (!$mutex->acquire($lock, CacheIgniter::$plugin->settings->mutexTimeout)) {
+        if (!$mutex->acquire($lock, $skipIfBusy ? 0 : CacheIgniter::$plugin->settings->mutexTimeout)) {
+            if ($skipIfBusy) {
+                return null;
+            }
             throw new RuntimeException('Unable to lock pending Cache Igniter ' . $name . ' work.');
         }
 

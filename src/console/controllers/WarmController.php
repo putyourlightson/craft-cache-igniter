@@ -68,12 +68,16 @@ class WarmController extends Controller
         $this->stdout(Craft::t('cache-igniter', 'Warming pending URLs...') . PHP_EOL, BaseConsole::FG_YELLOW);
 
         Console::startProgress(0, $count, '', 0.8);
-        CacheIgniter::$plugin->warm->warmPendingUrls([$this, 'setProgressHandler']);
-        Console::endProgress();
+        try {
+            $result = CacheIgniter::$plugin->warm->warmPendingBatch([$this, 'setProgressHandler']);
+            assert($result !== null);
+        } finally {
+            Console::endProgress();
+        }
 
-        $this->stdout(Craft::t('cache-igniter', 'Pending URLs successfully warmed.') . PHP_EOL, BaseConsole::FG_GREEN);
+        $this->stdout(Craft::t('cache-igniter', 'URLs warmed: {warmed}. Retries scheduled: {deferred}. Attempt limit reached: {exhausted}.', $result) . PHP_EOL);
 
-        return ExitCode::OK;
+        return $result['exhausted'] > 0 ? ExitCode::UNSPECIFIED_ERROR : ExitCode::OK;
     }
 
     /**

@@ -8,35 +8,13 @@ namespace putyourlightson\cacheigniter\jobs;
 use Craft;
 use craft\helpers\Queue as QueueHelper;
 use craft\queue\BaseJob;
-use craft\queue\Queue as CraftQueue;
 use putyourlightson\cacheigniter\CacheIgniter;
 use yii\queue\Queue;
 use yii\queue\RetryableJobInterface;
 
 class WarmJob extends BaseJob implements RetryableJobInterface
 {
-    public int $batchIndex = 0;
-
     private Queue $queue;
-
-    /**
-     * @inheritdoc
-     */
-    public function getDescription(): string
-    {
-        $description = $this->description ?? Craft::t('cache-igniter', 'Warming cached URLs');
-        $pendingCount = CacheIgniter::$plugin->warm->getWarmableUrlCount();
-        $totalBatches = $this->batchIndex + max(1, (int)ceil($pendingCount / CacheIgniter::$plugin->settings->warmJobBatchSize));
-        if ($totalBatches <= 1) {
-            return $description;
-        }
-
-        return Craft::t('app', '{description} (batch {index, number} of {total, number})', [
-            'description' => $description,
-            'index' => $this->batchIndex + 1,
-            'total' => $totalBatches,
-        ]);
-    }
 
     /**
      * @inheritdoc
@@ -57,25 +35,34 @@ class WarmJob extends BaseJob implements RetryableJobInterface
     public function execute($queue): void
     {
         $this->queue = $queue;
-        CacheIgniter::$plugin->warm->warmPendingUrls([$this, 'setProgressHandler'], CacheIgniter::$plugin->settings->warmJobBatchSize);
+        $processedCount = CacheIgniter::$plugin->warm->warmPendingUrls([$this, 'setProgressHandler'], CacheIgniter::$plugin->settings->warmJobBatchSize, $queue);
 
-        if ($queue instanceof CraftQueue && !$queue->isReserved($queue->getJobId())) {
-            return;
-        }
         $priority = CacheIgniter::$plugin->warm->getWarmableUrlPriority();
         if ($priority !== null) {
+            // Leave a replacement if another reservation releases the lock holder’s job before it fails.
+            $delay = $processedCount === null ? 1 : 0;
             $nextJob = new self([
                 'description' => $this->description,
-                'batchIndex' => $this->batchIndex + 1,
             ]);
-            QueueHelper::push($nextJob, $priority - 1, 0, $this->getTtr(), $queue);
+            QueueHelper::push($nextJob, $priority - 1, $delay, $this->getTtr(), $queue);
         }
     }
 
     public function setProgressHandler(int $count, int $total, string $label): void
     {
-        $progress = $total > 0 ? ($count / $total) : 0;
+        $progress = $total > 0 ? min($count / $total, 0.99) : 0;
+        if ($total > 0 && $count === $total) {
+            $label = Craft::t('cache-igniter', 'Attempted {count} of {total} URLs', ['count' => $count, 'total' => $total]);
+        }
 
         $this->setProgress($this->queue, $progress, $label);
+    }
+
+    /**
+     * @inheritdoc
+     */
+    protected function defaultDescription(): string
+    {
+        return Craft::t('cache-igniter', 'Warming cached URLs');
     }
 }

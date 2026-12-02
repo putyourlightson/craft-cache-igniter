@@ -9,8 +9,10 @@ use Craft;
 use craft\helpers\App;
 use craft\helpers\UrlHelper;
 use GuzzleHttp\Client;
+use GuzzleHttp\Exception\RequestException;
 use GuzzleHttp\Exception\TransferException;
 use GuzzleHttp\Psr7\Response;
+use Psr\Http\Message\ResponseInterface;
 use putyourlightson\cacheigniter\CacheIgniter;
 use yii\log\Logger;
 
@@ -148,6 +150,11 @@ class GlobalPingWarmer extends BaseWarmer
         return $settings;
     }
 
+    protected function getRetryAt(): ?int
+    {
+        return $this->rateLimitedUntil > time() ? $this->rateLimitedUntil : null;
+    }
+
     private function getClient(): Client
     {
         if ($this->client !== null) {
@@ -183,6 +190,14 @@ class GlobalPingWarmer extends BaseWarmer
             /** @var Response $response */
             $response = $client->post('', $this->getRequestBody($url, $locations));
         } catch (TransferException $exception) {
+            $response = $exception instanceof RequestException ? $exception->getResponse() : null;
+            if ($response?->getStatusCode() === 429) {
+                $retryAfter = $response->getHeaderLine('Retry-After');
+                $now = time();
+                $retryAt = ctype_digit($retryAfter) ? $now + (int)$retryAfter : strtotime($retryAfter);
+                $rateLimit = $this->getRateLimitFromResponse($response);
+                $this->rateLimitedUntil = max($this->rateLimitedUntil, (int)$retryAt, $now + (int)($rateLimit['reset'] ?? 0));
+            }
             CacheIgniter::$plugin->log($exception->getMessage(), [], Logger::LEVEL_ERROR);
 
             return null;
@@ -227,7 +242,7 @@ class GlobalPingWarmer extends BaseWarmer
         ];
     }
 
-    private function getRateLimitFromResponse(Response $response): array
+    private function getRateLimitFromResponse(ResponseInterface $response): array
     {
         $rateLimit = [];
 

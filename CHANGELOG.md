@@ -1,5 +1,14 @@
 # Release Notes for Cache Igniter
 
+## 2.2.1 - 2026-12-02
+
+> [!NOTE]
+> All pending Cache Igniter queue jobs must complete before updating.
+
+- Failed URLs are now retried after a delay, leaving the queue free to process other jobs. When Globalping reports a rate limit, retries wait until the limit resets.
+- Fixed a bug in which overlapping warming jobs could fail when multiple queue workers were running.
+- Removed batch numbers from warming job descriptions.
+
 ## 2.2.0 - 2026-11-30
 
 > [!NOTE]

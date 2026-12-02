@@ -42,6 +42,7 @@ class Install extends Migration
                 'warmDate' => $this->dateTime(),
                 'priority' => $this->integer()->notNull(),
                 'revision' => $this->char(36)->notNull(),
+                'attempts' => $this->integer()->notNull()->defaultValue(0),
             ]);
         }
 
